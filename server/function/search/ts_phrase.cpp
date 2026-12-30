@@ -886,12 +886,12 @@ void EmitPhraseSeq(BoolTarget parent, const FilterContext& ctx,
         }
         for (const auto& bound : kGapBounds) {
           if (NamedArgument(*f, bound.name)) {
-            THROW_SQL_ERROR(
-              ERR_CODE(ERRCODE_INVALID_PARAMETER_VALUE),
-              ERR_MSG("## part must not carry ", bound.name),
-              ERR_HINT(bound.what, " bounds a whole phrase: write it as one "
-                                   "ts_phrase(..., ",
-                       bound.name, " := ", bound.value, ")."));
+            THROW_SQL_ERROR(ERR_CODE(ERRCODE_INVALID_PARAMETER_VALUE),
+                            ERR_MSG("## part must not carry ", bound.name),
+                            ERR_HINT(bound.what,
+                                     " bounds a whole phrase: write it as one "
+                                     "ts_phrase(..., ",
+                                     bound.name, " := ", bound.value, ")."));
           }
         }
         AppendPhraseArgs(options, ctx, column_info, *f, gap, kSyntaxHint);

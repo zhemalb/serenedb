@@ -379,8 +379,7 @@ TEST(PhraseOpenGapMatcher, MaxWidthOverRanges) {
   ExpectSpans({{1}, {3}, {4}}, gaps, {{1, 4}}, 4);
   ExpectSpans({{1}, {4}, {5}}, gaps, {}, 4);
   ExpectSpans({{1, 2}, {4}, {5}}, gaps, {{2, 5}}, 4);
-  ExpectSpans({{2}, {3, 4}, {4}}, {{0, 0}, Range(1, 3), Exact(0)}, {{2, 4}},
-              3);
+  ExpectSpans({{2}, {3, 4}, {4}}, {{0, 0}, Range(1, 3), Exact(0)}, {{2, 4}}, 3);
 }
 
 TEST(PhraseOpenGapMatcher, LimitWidthNarrowsEveryJunction) {
@@ -546,8 +545,8 @@ TEST(PhraseOpenGapMatcher, LimitGapsLetsEveryGapGrowWithinTheBudget) {
   EXPECT_EQ(0U, spanning.max_width());
   EXPECT_FALSE(spanning.HasIntervals());
 
-  auto too_wide = phrase({{0, 0}, Exact(irs::pos_limits::max()),
-                          Exact(irs::pos_limits::max())});
+  auto too_wide = phrase(
+    {{0, 0}, Exact(irs::pos_limits::max()), Exact(irs::pos_limits::max())});
   too_wide.OpenGaps();
   EXPECT_ANY_THROW(too_wide.LimitGaps(0));
 

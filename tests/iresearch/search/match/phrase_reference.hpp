@@ -85,9 +85,9 @@ inline Result Enumerate(const std::vector<std::vector<uint32_t>>& slots,
       return;
     }
     for (const uint32_t pos : slots[i]) {
-      if (i > 0 && !(max_gaps >= 0
-                       ? int64_t{pos} - placement[i - 1] >= gaps[i].offs_min
-                       : Fits(gaps[i], placement[i - 1], pos))) {
+      if (i > 0 &&
+          !(max_gaps >= 0 ? int64_t{pos} - placement[i - 1] >= gaps[i].offs_min
+                          : Fits(gaps[i], placement[i - 1], pos))) {
         continue;
       }
       placement[i] = pos;

@@ -719,4 +719,3 @@ SELECT a FROM mg_pos WHERE b @@ ts_phrase('quick brown fox', maxgaps := 21474836
 ----
 db error: ERROR: ts_phrase maxgaps must be between 0 and 2147483647, got 2147483648
 HINT: Example: ts_phrase('quick brown fox') or ts_phrase('a', 1, 'b', slop := 2). INTEGER / INTEGER[] gap allowed between text args; `slop := N` is a non-negative budget for position rearrangements (incompatible with interval gaps); `maxwidth := W` keeps the whole match within W positions; `maxgaps := G` lets at most G extra words into it.
-

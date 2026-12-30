@@ -2649,8 +2649,8 @@ TEST_F(LuceneParserTest, SlopOverAnIntervalGapIsRefused) {
 }
 
 TEST_F(LuceneParserTest, SlopAfterAnOrderedFunctionStillAppliesToAPhrase) {
-  ASSERT_TRUE(
-    irs::ParseQuery(ctx, "fn:maxgaps(0 fn:ordered(alpha beta)) \"gamma delta\"~2"));
+  ASSERT_TRUE(irs::ParseQuery(
+    ctx, "fn:maxgaps(0 fn:ordered(alpha beta)) \"gamma delta\"~2"));
   ASSERT_EQ(2, Optional().filters.size());
   AssertPhrase(*Optional().filters[1], kFieldId, 0.0f, 2);
 }
