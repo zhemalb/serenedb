@@ -1183,6 +1183,28 @@ ORDER BY id;
 ----
 id
 
+# DOCS_TEST: ts_phrase_max_gaps
+# DOCS_TEST_BODY
+query
+SELECT id
+FROM docs_idx
+WHERE body @@ ts_phrase('quick fox over', maxgaps := 2)
+ORDER BY id;
+----
+id
+1
+2
+
+# DOCS_TEST: ts_phrase_max_gaps_narrow
+# DOCS_TEST_BODY
+query
+SELECT id
+FROM docs_idx
+WHERE body @@ ts_phrase('quick fox over', maxgaps := 1)
+ORDER BY id;
+----
+id
+
 # DOCS_TEST: a--b-phrase-open
 # DOCS_TEST_BODY
 query
@@ -1237,6 +1259,18 @@ query
 SELECT id
 FROM docs_idx
 WHERE body @@ to_tsquery('fn:maxwidth(5 fn:ordered(fox over dog))')
+ORDER BY id;
+----
+id
+1
+2
+
+# DOCS_TEST: to_tsquery_max_gaps
+# DOCS_TEST_BODY
+query
+SELECT id
+FROM docs_idx
+WHERE body @@ to_tsquery('fn:maxgaps(2 fn:ordered(fox over dog))')
 ORDER BY id;
 ----
 id

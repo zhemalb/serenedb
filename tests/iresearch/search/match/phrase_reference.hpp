@@ -58,7 +58,8 @@ struct Result {
 };
 
 inline Result Enumerate(const std::vector<std::vector<uint32_t>>& slots,
-                        const std::vector<Gap>& gaps, uint32_t max_width = 0) {
+                        const std::vector<Gap>& gaps, uint32_t max_width = 0,
+                        int64_t max_gaps = -1) {
   Result res;
   const size_t n = slots.size();
   absl::btree_set<Span> all;
@@ -70,12 +71,23 @@ inline Result Enumerate(const std::vector<std::vector<uint32_t>>& slots,
           uint64_t{placement.back()} - placement.front() + 1 > max_width) {
         return;
       }
+      if (max_gaps >= 0) {
+        int64_t extra = 0;
+        for (size_t j = 1; j < n; ++j) {
+          extra += int64_t{placement[j]} - placement[j - 1] - gaps[j].offs_min;
+        }
+        if (extra > max_gaps) {
+          return;
+        }
+      }
       ++res.tuples;
       all.insert({placement.front(), placement.back()});
       return;
     }
     for (const uint32_t pos : slots[i]) {
-      if (i > 0 && !Fits(gaps[i], placement[i - 1], pos)) {
+      if (i > 0 && !(max_gaps >= 0
+                       ? int64_t{pos} - placement[i - 1] >= gaps[i].offs_min
+                       : Fits(gaps[i], placement[i - 1], pos))) {
         continue;
       }
       placement[i] = pos;

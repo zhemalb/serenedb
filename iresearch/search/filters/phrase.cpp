@@ -709,6 +709,33 @@ void ByPhraseOptions::LimitWidth(PosAttr::value_t width) {
   _max_width = exact ? 0 : width;
 }
 
+bool ByPhraseOptions::HasGapRanges() const noexcept {
+  return absl::c_any_of(_phrase, [](const auto& info) {
+    return info.offs_min != info.offs_max &&
+           !pos_limits::IsOpenGap(info.offs_max);
+  });
+}
+
+void ByPhraseOptions::OpenGaps() noexcept {
+  SDB_ASSERT(!HasGapRanges());
+  for (auto& info : std::span{_phrase}.subspan(!_phrase.empty())) {
+    info.offs_max = pos_limits::kOpenGap;
+  }
+}
+
+void ByPhraseOptions::LimitGaps(PosAttr::value_t gaps,
+                                PosAttr::value_t max_width) {
+  SDB_ASSERT(_max_width == 0);
+  CheckWidth();
+  const auto least = LeastWidth();
+  auto width =
+    std::min(least + gaps, std::max<uint64_t>(least, pos_limits::max()));
+  if (max_width != 0) {
+    width = std::min<uint64_t>(width, max_width);
+  }
+  LimitWidth(static_cast<PosAttr::value_t>(width));
+}
+
 QueryBuilder::ptr ByPhrase::PrepareSegment(const SegmentView& segment,
                                            const PrepareContext& ctx) const {
   auto sub_ctx = ctx;

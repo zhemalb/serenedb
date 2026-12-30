@@ -532,6 +532,43 @@ TEST(PhraseCheckTest, max_width_as_narrow_as_the_words_is_a_phrase) {
   EXPECT_FALSE(Matches(phrase, "quick x fox"));
 }
 
+TEST(PhraseCheckTest, max_gaps_lets_extra_words_anywhere) {
+  irs::ByPhraseOptions phrase;
+  PushTerm(phrase, "quick", 0, 0);
+  PushTerm(phrase, "brown", 1, 1);
+  PushTerm(phrase, "fox", 1, 1);
+  phrase.OpenGaps();
+  phrase.LimitGaps(1);
+  EXPECT_EQ(4U, phrase.max_width());
+  const irs::CompiledPhrase compiled{phrase, {}, {}};
+  EXPECT_TRUE(compiled.open);
+  EXPECT_FALSE(irs::pos_limits::eof(compiled.max_span));
+  EXPECT_TRUE(Matches(phrase, "quick brown fox"));
+  EXPECT_TRUE(Matches(phrase, "quick brown little fox"));
+  EXPECT_TRUE(Matches(phrase, "quick little brown fox"));
+  EXPECT_FALSE(Matches(phrase, "quick and very brown fox"));
+  EXPECT_FALSE(Matches(phrase, "quick x brown x fox"));
+  EXPECT_FALSE(Matches(phrase, "fox brown quick"));
+  EXPECT_EQ(2U, Verify(phrase, "quick brown x fox quick brown fox").freq);
+}
+
+TEST(PhraseCheckTest, max_gaps_over_a_pair_keeps_the_automaton) {
+  irs::ByPhraseOptions phrase;
+  PushTerm(phrase, "quick", 0, 0);
+  PushTerm(phrase, "fox", 1, 1);
+  phrase.OpenGaps();
+  phrase.LimitGaps(2);
+  EXPECT_EQ(4U, phrase.max_width());
+  const irs::CompiledPhrase compiled{phrase, {}, {}};
+  EXPECT_TRUE(compiled.open);
+  EXPECT_TRUE(compiled.automaton);
+  EXPECT_TRUE(compiled.anchor);
+  EXPECT_TRUE(irs::pos_limits::eof(compiled.max_span));
+  EXPECT_TRUE(Matches(phrase, "quick fox"));
+  EXPECT_TRUE(Matches(phrase, "quick x x fox"));
+  EXPECT_FALSE(Matches(phrase, "quick x x x fox"));
+}
+
 TEST(PhraseCheckTest, max_width_filter_stops_at_the_first_fitting_match) {
   irs::ByPhraseOptions phrase;
   PushTerm(phrase, "quick", 0, 0);

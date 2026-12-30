@@ -262,10 +262,22 @@ irs::ByPhraseOptions Parse(std::string_view text,
   uint32_t min = 1;
   uint32_t max = 1;
   uint32_t width = 0;
+  std::optional<uint32_t> gaps;
   for (const auto word : absl::StrSplit(text, ' ', absl::SkipEmpty())) {
-    if (word.starts_with('@')) {
-      width = static_cast<uint32_t>(
+    const auto number = [&] {
+      return static_cast<uint32_t>(
         std::strtoul(std::string{word.substr(1)}.c_str(), nullptr, 10));
+    };
+    if (word.starts_with('@')) {
+      width = number();
+      continue;
+    }
+    if (word.starts_with('+')) {
+      gaps = number();
+      continue;
+    }
+    if (word.starts_with('~')) {
+      phrase.set_slop(number());
       continue;
     }
     if (word == "?") {
@@ -299,7 +311,10 @@ irs::ByPhraseOptions Parse(std::string_view text,
     }
     min = max = 1;
   }
-  if (width) {
+  if (gaps) {
+    phrase.OpenGaps();
+    phrase.LimitGaps(*gaps, width);
+  } else if (width) {
     phrase.LimitWidth(width);
   }
   return phrase;
@@ -566,6 +581,19 @@ bool RegisterAll() {
     "united {0,*} states {0,*} census @20",
     "is a village {0,30} gmina {0,30} voivodeship {0,30} poland @40",
     "volley* {0,40} champion* {0,40} club* @40",
+    "of the +0",
+    "football league +1",
+    "football league ~1",
+    "football {0,1} league",
+    "united states census +2",
+    "united states census ~2",
+    "united {0,2} states {0,2} census",
+    "united {0,*} states {0,*} census @5",
+    "the of the +3",
+    "the of the ~3",
+    "the {0,3} of {0,3} the",
+    "is a village in the administrative district of +2",
+    "is a village in the administrative district of ~2",
   };
   auto& cases = Cases();
   for (size_t d = 0; d < std::size(kDictionaries); ++d) {

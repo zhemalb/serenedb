@@ -657,14 +657,6 @@ struct ParserContext {
       occur);
   }
 
-  void RequirePair(std::string_view name) {
-    if (fn_terms.size() != 2) {
-      THROW_SQL_ERROR(ERR_MSG("`", name,
-                              "` is supported over two terms, where what it "
-                              "bounds is a distance rather than a total"));
-    }
-  }
-
   irs::ByPhrase& FnPhrase(size_t offs_min, size_t offs_max) {
     BeginPhrase();
     bool first = true;
@@ -896,8 +888,9 @@ struct ParserContext {
 
   irs::Filter& EndFnMaxGaps(int gaps) {
     RequireTerms("fn:maxgaps");
-    RequirePair("fn:maxgaps");
-    return FnPhrase(1, static_cast<size_t>(gaps) + 1);
+    auto& f = FnPhrase(1, irs::pos_limits::kOpenGap);
+    f.mutable_options()->LimitGaps(static_cast<irs::PosAttr::value_t>(gaps));
+    return f;
   }
 
   irs::Filter& EndFnMaxWidth(int width) {

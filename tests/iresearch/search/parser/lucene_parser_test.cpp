@@ -2637,13 +2637,6 @@ TEST_F(LuceneParserTest, FnRefusalNamesTheSource) {
             refusal("fn:or(fn:fuzzyTerm(alpha) beta)"));
 }
 
-TEST_F(LuceneParserTest, MaxGapsOverMoreThanAPairIsRefused) {
-  // over one pair a gap bound is a distance; over more it bounds a total,
-  // which a phrase cannot say
-  EXPECT_ANY_THROW(
-    irs::ParseQuery(ctx, "fn:maxgaps(2 fn:ordered(alpha beta gamma))"));
-}
-
 TEST_F(LuceneParserTest, SlopOverAnIntervalGapIsRefused) {
   EXPECT_ANY_THROW(irs::ParseQuery(ctx, "\"alpha 1-3 beta\"~2"));
   EXPECT_ANY_THROW(irs::ParseQuery(ctx, "\"alpha 1-3 beta\"^2~2"));
@@ -2767,13 +2760,74 @@ TEST_F(LuceneParserTest, FnFuzzyTermAtMostThreeEdits) {
 }
 
 TEST_F(LuceneParserTest, FnMaxGapsOverAPair) {
-  // over one pair a gap bound is a distance, which a phrase can say
   ASSERT_TRUE(irs::ParseQuery(ctx, "fn:maxgaps(2 fn:ordered(alpha beta))"));
   ASSERT_EQ(1, Optional().size());
   ASSERT_EQ(1, Optional().filters.size());
   const auto& phrase =
     irs::utils::downCast<irs::ByPhrase>(*Optional().filters[0]);
   EXPECT_EQ(2, phrase.options().size());
+  EXPECT_EQ(4U, phrase.options().max_width());
+  const auto& beta = *std::next(phrase.options().begin());
+  EXPECT_EQ(1U, beta.offs_min);
+  EXPECT_EQ(3U, beta.offs_max);
+}
+
+TEST_F(LuceneParserTest, FnMaxGapsOverManyTerms) {
+  ASSERT_TRUE(
+    irs::ParseQuery(ctx, "fn:maxgaps(2 fn:ordered(alpha beta gamma))"));
+  ASSERT_EQ(1, Optional().filters.size());
+  const auto& phrase =
+    irs::utils::downCast<irs::ByPhrase>(*Optional().filters[0]);
+  ASSERT_EQ(3, phrase.options().size());
+  EXPECT_EQ(5U, phrase.options().max_width());
+  for (const auto& info :
+       std::span{phrase.options().begin() + 1, phrase.options().end()}) {
+    EXPECT_EQ(1U, info.offs_min);
+    EXPECT_EQ(3U, info.offs_max);
+  }
+}
+
+TEST_F(LuceneParserTest, FnMaxGapsKeepsATermsTokensTogether) {
+  ASSERT_TRUE(
+    irs::ParseQuery(ctx, "fn:maxgaps(1 fn:ordered(alpha beta\\+gamma))"));
+  ASSERT_EQ(1, Optional().filters.size());
+  const auto& phrase =
+    irs::utils::downCast<irs::ByPhrase>(*Optional().filters[0]);
+  ASSERT_EQ(3, phrase.options().size());
+  EXPECT_EQ(4U, phrase.options().max_width());
+  const auto& beta = *std::next(phrase.options().begin());
+  EXPECT_EQ(1U, beta.offs_min);
+  EXPECT_EQ(2U, beta.offs_max);
+  const auto& gamma = *std::next(phrase.options().begin(), 2);
+  EXPECT_EQ(1U, gamma.offs_min);
+  EXPECT_EQ(1U, gamma.offs_max);
+}
+
+TEST_F(LuceneParserTest, FnMaxGapsZeroIsAPhrase) {
+  ASSERT_TRUE(
+    irs::ParseQuery(ctx, "fn:maxgaps(0 fn:ordered(alpha beta gamma))"));
+  ASSERT_EQ(1, Optional().filters.size());
+  const auto& phrase =
+    irs::utils::downCast<irs::ByPhrase>(*Optional().filters[0]);
+  ASSERT_EQ(3, phrase.options().size());
+  EXPECT_EQ(0U, phrase.options().max_width());
+  EXPECT_FALSE(phrase.options().HasIntervals());
+}
+
+TEST_F(LuceneParserTest, FnMaxGapsWidestOverManyTerms) {
+  ASSERT_TRUE(irs::ParseQuery(
+    ctx, "fn:maxgaps(2147483647 fn:ordered(alpha beta gamma delta))"));
+  ASSERT_EQ(1, Optional().filters.size());
+  const auto& phrase =
+    irs::utils::downCast<irs::ByPhrase>(*Optional().filters[0]);
+  ASSERT_EQ(4, phrase.options().size());
+  EXPECT_EQ(2147483647U, phrase.options().max_width());
+  for (const auto& info :
+       std::span{phrase.options().begin() + 1, phrase.options().end()}) {
+    EXPECT_EQ(1U, info.offs_min);
+    EXPECT_EQ(2147483644U, info.offs_max);
+  }
+  EXPECT_NO_THROW(phrase.options().CheckWidth());
 }
 
 TEST_F(LuceneParserTest, FnMaxWidthOverAPair) {
