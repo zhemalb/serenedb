@@ -123,7 +123,8 @@ IRS_FORCE_INLINE MatchResult Match(Cursors& cur,
     }
     least_span += gap_of(i).offs_min;
   }
-  const uint64_t slack = uint64_t{max_span} - least_span;
+  SDB_ASSERT(gap_of(0).offs_min == 0);
+  const auto slack = std::max(max_span, least_span) - least_span;
 
   MatchResult res;
   auto counted = pos_limits::invalid();

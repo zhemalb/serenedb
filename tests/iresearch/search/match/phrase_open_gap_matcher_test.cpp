@@ -379,6 +379,8 @@ TEST(PhraseOpenGapMatcher, MaxWidthOverRanges) {
   ExpectSpans({{1}, {3}, {4}}, gaps, {{1, 4}}, 4);
   ExpectSpans({{1}, {4}, {5}}, gaps, {}, 4);
   ExpectSpans({{1, 2}, {4}, {5}}, gaps, {{2, 5}}, 4);
+  ExpectSpans({{2}, {3, 4}, {4}}, {{0, 0}, Range(1, 3), Exact(0)}, {{2, 4}},
+              3);
 }
 
 TEST(PhraseOpenGapMatcher, LimitWidthNarrowsEveryJunction) {
