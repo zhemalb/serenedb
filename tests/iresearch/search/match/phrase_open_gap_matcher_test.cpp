@@ -79,6 +79,7 @@ irs::detail::MatchResult MatchOf(const Slots& slots, const Gaps& gaps,
   irs::detail::slop::MatchScratch scratch;
   irs::detail::slop::SpanCursors cursors{slots, scratch};
   std::vector<ord::Slot<false>> chains(slots.size());
+  ord::PlanSeeks(std::span{chains}, GapOf(gaps), ord::SpanOf(max_width));
   return ord::Match<false, false>(cursors, std::span{chains}, GapOf(gaps),
                                   ord::SpanOf(max_width), early_exit,
                                   [&](const ord::Chain& chain) {
@@ -95,6 +96,25 @@ Gaps Limited(const Gaps& gaps, value_t max_width) {
   Gaps out;
   for (const auto& info : phrase) {
     out.push_back({info.offs_min, info.offs_max});
+  }
+  return out;
+}
+
+struct Budgeted {
+  Gaps gaps;
+  value_t max_width;
+};
+
+Budgeted WithGaps(const Gaps& gaps, value_t max_gaps, value_t max_width = 0) {
+  irs::ByPhraseOptions phrase;
+  for (const auto& gap : gaps) {
+    phrase.push_back<irs::ByTermOptions>(gap.offs_min, gap.offs_max);
+  }
+  phrase.OpenGaps();
+  phrase.LimitGaps(max_gaps, max_width);
+  Budgeted out{.max_width = phrase.max_width()};
+  for (const auto& info : phrase) {
+    out.gaps.push_back({info.offs_min, info.offs_max});
   }
   return out;
 }
@@ -141,6 +161,27 @@ void CheckWidth(const Slots& slots, const Gaps& gaps, value_t max_width) {
   EXPECT_EQ(narrowed.spans, expected.spans);
   EXPECT_NEAR(narrowed.weight, expected.weight, 1e-9);
   Check(slots, limited, max_width);
+}
+
+void CheckGaps(const Slots& slots, const Gaps& gaps, value_t max_gaps,
+               value_t max_width = 0) {
+  SCOPED_TRACE(Describe(slots, gaps));
+  SCOPED_TRACE(max_gaps);
+  SCOPED_TRACE(max_width);
+  const auto expected = ref::Enumerate(slots, gaps, max_width, max_gaps);
+  const auto budgeted = WithGaps(gaps, max_gaps, max_width);
+  Spans spans;
+  const auto res =
+    MatchOf(slots, budgeted.gaps, false, spans, budgeted.max_width);
+  EXPECT_EQ(res.any, expected.matched);
+  EXPECT_EQ(res.freq, expected.freq);
+  EXPECT_NEAR(res.weight, expected.weight, 1e-9);
+  Spans expected_spans;
+  for (const auto& s : expected.spans) {
+    expected_spans.emplace_back(s.start, s.end);
+  }
+  EXPECT_EQ(spans, expected_spans);
+  Check(slots, budgeted.gaps, budgeted.max_width);
 }
 
 void ExpectSpans(const Slots& slots, const Gaps& gaps, const Spans& want,
@@ -339,6 +380,7 @@ TEST(PhraseOpenGapMatcher, MaxWidthOverRanges) {
   ExpectSpans({{1}, {3}, {4}}, gaps, {{1, 4}}, 4);
   ExpectSpans({{1}, {4}, {5}}, gaps, {}, 4);
   ExpectSpans({{1, 2}, {4}, {5}}, gaps, {{2, 5}}, 4);
+  ExpectSpans({{2}, {3, 4}, {4}}, {{0, 0}, Range(1, 3), Exact(0)}, {{2, 4}}, 3);
 }
 
 TEST(PhraseOpenGapMatcher, LimitWidthNarrowsEveryJunction) {
@@ -374,6 +416,180 @@ TEST(PhraseOpenGapMatcher, LimitWidthNarrowsEveryJunction) {
   EXPECT_EQ(1U, single.LeastWidth());
   single.LimitWidth(1);
   EXPECT_EQ(0U, single.max_width());
+}
+
+TEST(PhraseOpenGapMatcher, MaxGapsLetsExtraWordsAnywhere) {
+  const Gaps gaps{{0, 0}, Exact(1), Exact(1)};
+  const auto one = WithGaps(gaps, 1);
+  const auto two = WithGaps(gaps, 2);
+  EXPECT_EQ(4U, one.max_width);
+  Spans spans;
+  const auto matches = [&](const Slots& slots, const Budgeted& budgeted) {
+    return MatchOf(slots, budgeted.gaps, false, spans, budgeted.max_width).any;
+  };
+  EXPECT_TRUE(matches({{1}, {2}, {3}}, one));
+  EXPECT_TRUE(matches({{1}, {2}, {4}}, one));
+  EXPECT_TRUE(matches({{1}, {3}, {4}}, one));
+  EXPECT_FALSE(matches({{1}, {4}, {5}}, one));
+  EXPECT_FALSE(matches({{1}, {3}, {5}}, one));
+  EXPECT_FALSE(matches({{3}, {2}, {1}}, one));
+  EXPECT_TRUE(matches({{1}, {4}, {5}}, two));
+  EXPECT_TRUE(matches({{1}, {3}, {5}}, two));
+  for (const Slots& slots :
+       {Slots{{1}, {2}, {3}}, Slots{{1}, {2}, {4}}, Slots{{1}, {3}, {4}},
+        Slots{{1}, {4}, {5}}, Slots{{1}, {3}, {5}}}) {
+    CheckGaps(slots, gaps, 1);
+    CheckGaps(slots, gaps, 2);
+  }
+}
+
+TEST(PhraseOpenGapMatcher, MaxGapsScoresFewerExtraWordsHigher) {
+  const auto budgeted = WithGaps({{0, 0}, Exact(1), Exact(1)}, 2);
+  Spans spans;
+  const auto match = [&](const Slots& slots) {
+    return MatchOf(slots, budgeted.gaps, false, spans, budgeted.max_width);
+  };
+  EXPECT_DOUBLE_EQ(1.0, match({{1}, {2}, {3}}).weight);
+  EXPECT_DOUBLE_EQ(1.0 / 3, match({{1}, {3}, {5}}).weight);
+  const auto both = match({{1, 10}, {2, 12}, {3, 14}});
+  EXPECT_EQ(2U, both.freq);
+  EXPECT_DOUBLE_EQ(1.0 + 1.0 / 3, both.weight);
+  CheckGaps({{1, 10}, {2, 12}, {3, 14}}, {{0, 0}, Exact(1), Exact(1)}, 2);
+}
+
+TEST(PhraseOpenGapMatcher, MaxGapsCountsFromEachGapsMinimum) {
+  const Gaps gaps{{0, 0}, Exact(3), Open(2)};
+  const auto budgeted = WithGaps(gaps, 1);
+  EXPECT_EQ(7U, budgeted.max_width);
+  Spans spans;
+  const auto matches = [&](const Slots& slots) {
+    return MatchOf(slots, budgeted.gaps, false, spans, budgeted.max_width).any;
+  };
+  EXPECT_TRUE(matches({{1}, {4}, {6}}));
+  EXPECT_TRUE(matches({{1}, {5}, {7}}));
+  EXPECT_TRUE(matches({{1}, {4}, {7}}));
+  EXPECT_FALSE(matches({{1}, {3}, {5}}));
+  EXPECT_FALSE(matches({{1}, {4}, {5}}));
+  EXPECT_FALSE(matches({{1}, {5}, {8}}));
+  for (const Slots& slots :
+       {Slots{{1}, {4}, {6}}, Slots{{1}, {5}, {7}}, Slots{{1}, {4}, {7}},
+        Slots{{1}, {3}, {5}}, Slots{{1}, {5}, {8}}}) {
+    CheckGaps(slots, gaps, 1);
+  }
+}
+
+TEST(PhraseOpenGapMatcher, LimitGapsLetsEveryGapGrowWithinTheBudget) {
+  const auto phrase = [](std::initializer_list<ref::Gap> gaps) {
+    irs::ByPhraseOptions out;
+    for (const auto& gap : gaps) {
+      out.push_back<irs::ByTermOptions>(gap.offs_min, gap.offs_max);
+    }
+    return out;
+  };
+  const auto gaps_of = [](const irs::ByPhraseOptions& options) {
+    Gaps out;
+    for (const auto& info : options) {
+      out.push_back({info.offs_min, info.offs_max});
+    }
+    return out;
+  };
+  const auto expect_gaps = [&](const irs::ByPhraseOptions& options,
+                               const Gaps& want) {
+    const auto got = gaps_of(options);
+    ASSERT_EQ(want.size(), got.size());
+    for (size_t i = 0; i != want.size(); ++i) {
+      EXPECT_EQ(want[i].offs_min, got[i].offs_min) << i;
+      EXPECT_EQ(want[i].offs_max, got[i].offs_max) << i;
+    }
+  };
+  const std::initializer_list<ref::Gap> kGaps{
+    {0, 0}, Exact(1), Exact(3), Open(2)};
+
+  auto budget = phrase(kGaps);
+  EXPECT_FALSE(budget.HasGapRanges());
+  budget.OpenGaps();
+  budget.LimitGaps(2);
+  EXPECT_EQ(9U, budget.max_width());
+  expect_gaps(budget, {{0, 0}, Range(1, 3), Range(3, 5), Range(2, 4)});
+
+  auto narrower = phrase(kGaps);
+  narrower.OpenGaps();
+  narrower.LimitGaps(2, 8);
+  EXPECT_EQ(8U, narrower.max_width());
+  expect_gaps(narrower, {{0, 0}, Range(1, 2), Range(3, 4), Range(2, 3)});
+
+  auto wider = phrase(kGaps);
+  wider.OpenGaps();
+  wider.LimitGaps(2, 20);
+  EXPECT_EQ(9U, wider.max_width());
+
+  auto none = phrase(kGaps);
+  none.OpenGaps();
+  none.LimitGaps(0);
+  EXPECT_EQ(0U, none.max_width());
+  expect_gaps(none, {{0, 0}, Exact(1), Exact(3), Exact(2)});
+
+  auto widest = phrase(kGaps);
+  widest.OpenGaps();
+  widest.LimitGaps(irs::pos_limits::max());
+  EXPECT_EQ(irs::pos_limits::max(), widest.max_width());
+  EXPECT_EQ(irs::pos_limits::max() - 6, gaps_of(widest)[1].offs_max);
+
+  auto single = phrase({{0, 0}});
+  single.OpenGaps();
+  single.LimitGaps(5);
+  EXPECT_EQ(0U, single.max_width());
+
+  auto spanning = phrase({{0, 0}, Exact(irs::pos_limits::max())});
+  spanning.OpenGaps();
+  EXPECT_NO_THROW(spanning.LimitGaps(5));
+  EXPECT_EQ(0U, spanning.max_width());
+  EXPECT_FALSE(spanning.HasIntervals());
+
+  auto too_wide = phrase(
+    {{0, 0}, Exact(irs::pos_limits::max()), Exact(irs::pos_limits::max())});
+  too_wide.OpenGaps();
+  EXPECT_ANY_THROW(too_wide.LimitGaps(0));
+
+  auto narrow = phrase(kGaps);
+  narrow.OpenGaps();
+  EXPECT_ANY_THROW(narrow.LimitGaps(2, 6));
+
+  EXPECT_TRUE(phrase({{0, 0}, Range(1, 3)}).HasGapRanges());
+  EXPECT_FALSE(phrase({{0, 0}, Open(1), Exact(2)}).HasGapRanges());
+}
+
+TEST(PhraseOpenGapMatcher, RandomGapsAgainstReference) {
+  std::mt19937 rng{20263};
+  const auto uniform = [&](uint32_t lo, uint32_t hi) {
+    return std::uniform_int_distribution<uint32_t>{lo, hi}(rng);
+  };
+
+  for (size_t iter = 0; iter < 4000; ++iter) {
+    const size_t n = uniform(2, 5);
+    Slots slots(n);
+    for (auto& slot : slots) {
+      const uint32_t density =
+        uniform(0, 2) == 0 ? 15 : (uniform(0, 1) == 0 ? 80 : 35);
+      for (value_t p = 1; p <= 30; ++p) {
+        if (uniform(0, 99) < density) {
+          slot.push_back(p);
+        }
+      }
+    }
+    Gaps gaps(n, ref::Gap{0, 0});
+    value_t least = 1;
+    for (size_t i = 1; i < n; ++i) {
+      gaps[i] = uniform(0, 1) == 0 ? Exact(uniform(0, 3)) : Open(uniform(0, 3));
+      least += gaps[i].offs_min;
+    }
+    const auto max_gaps = uniform(0, 6);
+    CheckGaps(slots, gaps, max_gaps);
+    CheckGaps(slots, gaps, max_gaps, least + uniform(0, 6));
+    if (HasFatalFailure() || HasFailure()) {
+      return;
+    }
+  }
 }
 
 TEST(PhraseOpenGapMatcher, RandomWidthAgainstReference) {

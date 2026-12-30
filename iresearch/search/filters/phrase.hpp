@@ -174,6 +174,9 @@ class ByPhraseOptions {
   PosAttr::value_t max_width() const noexcept { return _max_width; }
   uint64_t LeastWidth() const noexcept;
   void LimitWidth(PosAttr::value_t width);
+  bool HasGapRanges() const noexcept;
+  void OpenGaps() noexcept;
+  void LimitGaps(PosAttr::value_t gaps, PosAttr::value_t max_width = 0);
 
   bytes_view word_separator() const noexcept { return _word_separator; }
   void set_word_separator(bytes_view value) { _word_separator = value; }

@@ -399,7 +399,7 @@ query error
 SELECT a FROM mw_runs_txt WHERE b @@ ts_phrase('quick brown', [0, NULL], 'lazy dog', maxwidth := 5);
 ----
 db error: ERROR: ts_phrase on a shingle column without unigrams supports only phrases its shingles cover
-HINT: Slop, interval gaps, pattern parts and maxwidth without positions match unigrams; create the dictionary with `output_unigrams := true`.
+HINT: Slop, interval gaps, pattern parts, maxgaps and maxwidth without positions match unigrams; create the dictionary with `output_unigrams := true`.
 
 
 # ----------------------------------------------------------------------
@@ -483,14 +483,14 @@ query error
 SELECT a FROM mw_pos WHERE b @@ ts_phrase('quick', [0, NULL], 'fox', maxwidth := 0);
 ----
 db error: ERROR: ts_phrase maxwidth must be between 1 and 2147483647, got 0
-HINT: Example: ts_phrase('quick brown fox') or ts_phrase('a', 1, 'b', slop := 2). INTEGER / INTEGER[] gap allowed between text args; `slop := N` is a non-negative budget for position rearrangements (incompatible with interval gaps); `maxwidth := W` keeps the whole match within W positions.
+HINT: Example: ts_phrase('quick brown fox') or ts_phrase('a', 1, 'b', slop := 2). INTEGER / INTEGER[] gap allowed between text args; `slop := N` is a non-negative budget for position rearrangements (incompatible with interval gaps); `maxwidth := W` keeps the whole match within W positions; `maxgaps := G` lets at most G extra words into it.
 
 
 query error
 SELECT a FROM mw_pos WHERE b @@ ts_phrase('quick', [0, NULL], 'fox', maxwidth := 2147483648);
 ----
 db error: ERROR: ts_phrase maxwidth must be between 1 and 2147483647, got 2147483648
-HINT: Example: ts_phrase('quick brown fox') or ts_phrase('a', 1, 'b', slop := 2). INTEGER / INTEGER[] gap allowed between text args; `slop := N` is a non-negative budget for position rearrangements (incompatible with interval gaps); `maxwidth := W` keeps the whole match within W positions.
+HINT: Example: ts_phrase('quick brown fox') or ts_phrase('a', 1, 'b', slop := 2). INTEGER / INTEGER[] gap allowed between text args; `slop := N` is a non-negative budget for position rearrangements (incompatible with interval gaps); `maxwidth := W` keeps the whole match within W positions; `maxgaps := G` lets at most G extra words into it.
 
 
 query error

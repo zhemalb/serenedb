@@ -271,6 +271,7 @@ struct ParserContext {
     *f.mutable_dict() = Dict();
     phrase = &f;
     has_gap = false;
+    _ordered = nullptr;
   }
 
   irs::ByPhrase& EndPhrase() {
@@ -337,7 +338,7 @@ struct ParserContext {
     }
     const auto slop = static_cast<irs::PosAttr::value_t>(value);
     auto& options = *irs::utils::downCast<irs::ByPhrase>(*f).mutable_options();
-    if (slop > 0 && options.HasIntervals()) {
+    if (slop > 0 && (options.HasIntervals() || f == _ordered)) {
       THROW_SQL_ERROR(
         ERR_CODE(ERRCODE_INVALID_PARAMETER_VALUE),
         ERR_MSG("slop is incompatible with interval gaps (min-max)"),
@@ -626,6 +627,7 @@ struct ParserContext {
 
   ClauseList _list;
   const irs::analysis::Tokenizer* _tokens_for{nullptr};
+  const irs::Filter* _ordered{nullptr};
   irs::Filter::ptr _built;
   bool _built_is_blank = false;
   std::vector<OpenGroup> _open;
@@ -657,14 +659,6 @@ struct ParserContext {
       occur);
   }
 
-  void RequirePair(std::string_view name) {
-    if (fn_terms.size() != 2) {
-      THROW_SQL_ERROR(ERR_MSG("`", name,
-                              "` is supported over two terms, where what it "
-                              "bounds is a distance rather than a total"));
-    }
-  }
-
   irs::ByPhrase& FnPhrase(size_t offs_min, size_t offs_max) {
     BeginPhrase();
     bool first = true;
@@ -675,7 +669,9 @@ struct ParserContext {
       first = false;
       AddPhraseTerm(term);
     }
-    return EndPhrase();
+    auto& f = EndPhrase();
+    _ordered = &f;
+    return f;
   }
 
   static uint32_t Hex(char c) noexcept {
@@ -896,8 +892,9 @@ struct ParserContext {
 
   irs::Filter& EndFnMaxGaps(int gaps) {
     RequireTerms("fn:maxgaps");
-    RequirePair("fn:maxgaps");
-    return FnPhrase(1, static_cast<size_t>(gaps) + 1);
+    auto& f = FnPhrase(1, irs::pos_limits::kOpenGap);
+    f.mutable_options()->LimitGaps(static_cast<irs::PosAttr::value_t>(gaps));
+    return f;
   }
 
   irs::Filter& EndFnMaxWidth(int width) {

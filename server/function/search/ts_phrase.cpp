@@ -253,8 +253,8 @@ void PlanShingles(const irs::analysis::ShingleTokenizer& shingle,
       ERR_MSG(label,
               " on a shingle column without unigrams supports only "
               "phrases its shingles cover"),
-      ERR_HINT("Slop, interval gaps, pattern parts and maxwidth without "
-               "positions match unigrams; create the dictionary with "
+      ERR_HINT("Slop, interval gaps, pattern parts, maxgaps and maxwidth "
+               "without positions match unigrams; create the dictionary with "
                "`output_unigrams := true`."));
   }
   if (shingle.Separator().empty() && irs::HasPatternParts(options)) {
@@ -352,6 +352,17 @@ void PlanPhrases(irs::Filter& root, duckdb::ClientContext& context,
 
 namespace {
 
+struct GapBound {
+  std::string_view name;
+  std::string_view value;
+  std::string_view what;
+};
+
+constexpr GapBound kGapBounds[] = {
+  {.name = "maxwidth", .value = "W", .what = "A width"},
+  {.name = "maxgaps", .value = "G", .what = "A gap budget"},
+};
+
 void AppendPhraseArgs(irs::ByPhraseOptions& options, const FilterContext& ctx,
                       const SearchColumnInfo& column_info,
                       const duckdb::BoundFunctionExpression& func,
@@ -360,7 +371,7 @@ void AppendPhraseArgs(irs::ByPhraseOptions& options, const FilterContext& ctx,
   irs::ValueAnalyzer value_analyzer;
   PositionedTokens tokens{analyzer.Traits()};
   for (const auto& name : func.Function().GetNamedArguments()) {
-    if (name != "slop" && name != "maxwidth") {
+    if (name != "slop" && name != "maxwidth" && name != "maxgaps") {
       THROW_SQL_ERROR(
         ERR_CODE(ERRCODE_INVALID_PARAMETER_VALUE),
         ERR_MSG("ts_phrase has no argument named ", name.GetIdentifierName()),
@@ -428,7 +439,8 @@ void FromPhrase(BoolTarget filter, const FilterContext& ctx,
     "slop := 2). INTEGER / INTEGER[] gap allowed between text args; "
     "`slop := N` is a non-negative budget for position rearrangements "
     "(incompatible with interval gaps); `maxwidth := W` keeps the whole "
-    "match within W positions.";
+    "match within W positions; `maxgaps := G` lets at most G extra words "
+    "into it.";
   SDB_ASSERT(!func.GetChildren().empty());
 
   if (column_info.logical_type.id() != duckdb::LogicalTypeId::VARCHAR &&
@@ -468,6 +480,18 @@ void FromPhrase(BoolTarget filter, const FilterContext& ctx,
     }
     max_width = static_cast<irs::PosAttr::value_t>(width);
   }
+  std::optional<irs::PosAttr::value_t> max_gaps;
+  if (const auto* named = NamedArgument(func, "maxgaps")) {
+    int64_t gaps = 0;
+    GetIntArg(*named, gaps, {"ts_phrase maxgaps", kSyntaxHint});
+    if (gaps < 0 || gaps > irs::pos_limits::max()) {
+      THROW_SQL_ERROR(ERR_CODE(ERRCODE_INVALID_PARAMETER_VALUE),
+                      ERR_MSG("ts_phrase maxgaps must be between 0 and ",
+                              irs::pos_limits::max(), ", got ", gaps),
+                      ERR_HINT(kSyntaxHint));
+    }
+    max_gaps = static_cast<irs::PosAttr::value_t>(gaps);
+  }
   if (arg_slop && ctx.slop > 0) {
     THROW_SQL_ERROR(ERR_CODE(ERRCODE_INVALID_PARAMETER_VALUE),
                     ERR_MSG("slop specified more than once"),
@@ -488,13 +512,27 @@ void FromPhrase(BoolTarget filter, const FilterContext& ctx,
       ERR_HINT("Use exact gaps (single INTEGER) with slop, or drop it."));
   }
   options.set_slop(slop);
-  if (max_width) {
-    if (slop > 0) {
+  if (slop > 0 && (max_width || max_gaps)) {
+    const auto& bound = max_gaps ? kGapBounds[1] : kGapBounds[0];
+    THROW_SQL_ERROR(
+      ERR_CODE(ERRCODE_INVALID_PARAMETER_VALUE),
+      ERR_MSG("ts_phrase ", bound.name, " can't be combined with slop"),
+      ERR_HINT("Use either `", bound.name, " := ", bound.value,
+               "` or slop, not both."));
+  }
+  if (max_gaps) {
+    if (options.HasGapRanges()) {
       THROW_SQL_ERROR(
         ERR_CODE(ERRCODE_INVALID_PARAMETER_VALUE),
-        ERR_MSG("ts_phrase maxwidth can't be combined with slop"),
-        ERR_HINT("Use either `maxwidth := W` or slop, not both."));
+        ERR_MSG("ts_phrase maxgaps can't be combined with a gap range "
+                "([min, max])"),
+        ERR_HINT("A range already says how many words its gap takes: write "
+                 "the gap as N or [N, NULL], or bound the phrase with "
+                 "`maxwidth := W`."));
     }
+    options.OpenGaps();
+    options.LimitGaps(*max_gaps, max_width);
+  } else if (max_width) {
     options.LimitWidth(max_width);
   }
   EmitPhrase(filter, ctx, column_info, std::move(options), "ts_phrase",
@@ -846,12 +884,15 @@ void EmitPhraseSeq(BoolTarget parent, const FilterContext& ctx,
         if (NamedArgument(*f, "slop")) {
           reject_slop();
         }
-        if (NamedArgument(*f, "maxwidth")) {
-          THROW_SQL_ERROR(
-            ERR_CODE(ERRCODE_INVALID_PARAMETER_VALUE),
-            ERR_MSG("## part must not carry maxwidth"),
-            ERR_HINT("A width bounds a whole phrase: write it as one "
-                     "ts_phrase(..., maxwidth := W)."));
+        for (const auto& bound : kGapBounds) {
+          if (NamedArgument(*f, bound.name)) {
+            THROW_SQL_ERROR(ERR_CODE(ERRCODE_INVALID_PARAMETER_VALUE),
+                            ERR_MSG("## part must not carry ", bound.name),
+                            ERR_HINT(bound.what,
+                                     " bounds a whole phrase: write it as one "
+                                     "ts_phrase(..., ",
+                                     bound.name, " := ", bound.value, ")."));
+          }
         }
         AppendPhraseArgs(options, ctx, column_info, *f, gap, kSyntaxHint);
       } break;

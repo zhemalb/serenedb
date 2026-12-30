@@ -21,6 +21,7 @@
 #include <absl/cleanup/cleanup.h>
 #include <absl/strings/str_split.h>
 #include <benchmark/benchmark.h>
+#include <fast_float/fast_float.h>
 #include <linux/perf_event.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -256,16 +257,30 @@ std::string Analyze(irs::analysis::Tokenizer& tokenizer,
   return std::string{term.GetData(), term.GetSize()};
 }
 
+uint32_t Number(std::string_view digits) {
+  uint32_t value = 0;
+  fast_float::from_chars(digits.data(), digits.data() + digits.size(), value);
+  return value;
+}
+
 irs::ByPhraseOptions Parse(std::string_view text,
                            irs::analysis::Tokenizer& tokenizer) {
   irs::ByPhraseOptions phrase;
   uint32_t min = 1;
   uint32_t max = 1;
   uint32_t width = 0;
+  std::optional<uint32_t> gaps;
   for (const auto word : absl::StrSplit(text, ' ', absl::SkipEmpty())) {
     if (word.starts_with('@')) {
-      width = static_cast<uint32_t>(
-        std::strtoul(std::string{word.substr(1)}.c_str(), nullptr, 10));
+      width = Number(word.substr(1));
+      continue;
+    }
+    if (word.starts_with('+')) {
+      gaps = Number(word.substr(1));
+      continue;
+    }
+    if (word.starts_with('~')) {
+      phrase.set_slop(Number(word.substr(1)));
       continue;
     }
     if (word == "?") {
@@ -275,12 +290,9 @@ irs::ByPhraseOptions Parse(std::string_view text,
     }
     if (word.starts_with('{')) {
       const auto comma = word.find(',');
-      min += static_cast<uint32_t>(std::strtoul(
-        std::string{word.substr(1, comma - 1)}.c_str(), nullptr, 10));
+      min += Number(word.substr(1, comma - 1));
       const auto upper = word.substr(comma + 1, word.size() - comma - 2);
-      max = upper == "*" ? irs::pos_limits::kOpenGap
-                         : max + static_cast<uint32_t>(std::strtoul(
-                                   std::string{upper}.c_str(), nullptr, 10));
+      max = upper == "*" ? irs::pos_limits::kOpenGap : max + Number(upper);
       continue;
     }
     if (phrase.empty()) {
@@ -299,7 +311,10 @@ irs::ByPhraseOptions Parse(std::string_view text,
     }
     min = max = 1;
   }
-  if (width) {
+  if (gaps) {
+    phrase.OpenGaps();
+    phrase.LimitGaps(*gaps, width);
+  } else if (width) {
     phrase.LimitWidth(width);
   }
   return phrase;
@@ -566,6 +581,19 @@ bool RegisterAll() {
     "united {0,*} states {0,*} census @20",
     "is a village {0,30} gmina {0,30} voivodeship {0,30} poland @40",
     "volley* {0,40} champion* {0,40} club* @40",
+    "of the +0",
+    "football league +1",
+    "football league ~1",
+    "football {0,1} league",
+    "united states census +2",
+    "united states census ~2",
+    "united {0,2} states {0,2} census",
+    "united {0,*} states {0,*} census @5",
+    "the of the +3",
+    "the of the ~3",
+    "the {0,3} of {0,3} the",
+    "is a village in the administrative district of +2",
+    "is a village in the administrative district of ~2",
   };
   auto& cases = Cases();
   for (size_t d = 0; d < std::size(kDictionaries); ++d) {

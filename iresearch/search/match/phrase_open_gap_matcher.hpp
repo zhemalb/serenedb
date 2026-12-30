@@ -81,6 +81,7 @@ class StrongestChains {
 template<bool HasBoost>
 struct Slot {
   PosAttr::value_t next = pos_limits::eof();
+  bool seek_extended = false;
   Chain chain;
   [[no_unique_address]] utils::Need<HasBoost, StrongestChains> strongest;
 };
@@ -103,6 +104,22 @@ bool Exists(Cursors& cur, size_t size, GapOf&& gap_of) {
     pos = SeekTo(cur, i, uint64_t{pos} + gap_of(i).offs_min);
   }
   return !pos_limits::eof(pos);
+}
+
+template<bool HasBoost, typename GapOf>
+void PlanSeeks(std::span<Slot<HasBoost>> slots, GapOf&& gap_of,
+               PosAttr::value_t max_span) {
+  SDB_ASSERT(gap_of(0).offs_min == 0);
+  PosAttr::value_t least_span = 0;
+  for (size_t i = 0; i != slots.size(); ++i) {
+    least_span += gap_of(i).offs_min;
+  }
+  const auto slack = std::max(max_span, least_span) - least_span;
+  for (size_t i = 1; i < slots.size(); ++i) {
+    const auto& gap = gap_of(i);
+    slots[i - 1].seek_extended =
+      !HasBoost && gap.offs_max - gap.offs_min >= slack;
+  }
 }
 
 template<bool Offs, bool HasBoost, typename Cursors, typename GapOf,
@@ -170,7 +187,7 @@ IRS_FORCE_INLINE MatchResult Match(Cursors& cur,
         if constexpr (HasBoost) {
           slot.strongest.Add(chain);
         }
-        seek = !HasBoost && pos_limits::IsOpenGap(gap_of(i + 1).offs_max);
+        seek = !HasBoost && slot.seek_extended;
       }
     }
     slot.next = seek ? SeekTo(cur, i, reach) : cur.Advance(i);
@@ -211,15 +228,15 @@ class PhraseOpenGapMatcher
       std::span{_pos.begin(), _pos.end()}.subspan(1), [](const auto& slot) {
         return pos_limits::IsOpenGap(slot.second.offs_max);
       });
+    detail::open_gap::PlanSeeks(std::span{_slots.data(), _slots.size()},
+                                GapOf(), _max_span);
   }
 
   template<bool Ordered = false>
   IRS_FORCE_INLINE bool Match() {
     this->Reset();
     detail::PositionCursors cur{_pos};
-    const auto gap_of = [&](size_t i) -> const TermInterval& {
-      return _pos[i].second;
-    };
+    const auto gap_of = GapOf();
     if constexpr (!HasFreq) {
       if (_all_open) {
         const auto any = detail::open_gap::Exists(cur, _pos.size(), gap_of);
@@ -253,6 +270,10 @@ class PhraseOpenGapMatcher
   }
 
  private:
+  auto GapOf() const noexcept {
+    return [this](size_t i) -> const TermInterval& { return _pos[i].second; };
+  }
+
   PosAttr::value_t _max_span;
   bool _all_open = false;
   containers::Fixed<detail::open_gap::Slot<HasBoost>, N> _slots;

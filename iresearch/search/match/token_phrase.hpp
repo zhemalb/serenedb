@@ -169,6 +169,7 @@ class PhraseCheck final : public TokenConsumer {
 
   class PositionsMatch {
    public:
+    explicit PositionsMatch(const CompiledPhrase& phrase);
     void Reset(const CompiledPhrase& phrase, uint32_t anchors);
     void Feed(const TokenBatch& batch, uint32_t from, State& state);
     PhraseVerdict Finish(State& state);

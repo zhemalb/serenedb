@@ -73,7 +73,7 @@ A column's terms are bytes when the column is `BYTEA`, unless its dictionary tur
 | [`ts_all(list)`](#ts_all) | AND over a list. |
 | [`ts_compound(must, must_not, should[, min_should_match])`](#ts_compound) | Boolean query (the [`bool`](https://www.elastic.co/guide/en/elasticsearch/reference/current/query-dsl-bool-query.html) analog). |
 
-#### `ts_phrase(text[, gap, text, ...][, slop := N][, maxwidth := W])` {#ts_phrase}
+#### `ts_phrase(text[, gap, text, ...][, slop := N][, maxwidth := W][, maxgaps := G])` {#ts_phrase}
 
 Match a run of tokens in their indexed order, optionally separated by token gaps.
 
@@ -84,6 +84,7 @@ Match a run of tokens in their indexed order, optionally separated by token gaps
 | `text, ...` | `VARCHAR`/`BLOB` | — | Further segments, each preceded by its own `gap`. |
 | `slop` | `INTEGER` (named) | `0` | Budget of position moves allowed when lining the query up with the document. Must be between `0` and `65535`; incompatible with `[min, max]` and `[min, NULL]` interval gaps (`slop is incompatible with interval gaps ([min, max])`). |
 | `maxwidth` | `INTEGER` (named) | none | Most positions a match may span, from its first token to its last. Must be between `1` and `2147483647` and at least the narrowest span the phrase allows; cannot be combined with `slop`. |
+| `maxgaps` | `INTEGER` (named) | none | Most extra words a match may hold, anywhere in it, beyond the words its gaps require. Must be between `0` and `2147483647`; cannot be combined with `slop` or a `[min, max]` gap whose ends differ. |
 
 **How it works.** `ts_phrase` needs `position` on the column's dictionary, or the column's text in the index, as in a table or a column also listed in `INCLUDE`; both return the same rows, and [Phrases without positions](../../../../search/full-text-search.md#phrases-without-positions) describes what the second costs. A [`generate_shingles`](./tokenizers/generate-shingles.md#phrase-search) dictionary without `position` answers a phrase that one of its shingles covers without the column's text. The tokens of each `text` segment must appear adjacent and in order. A dictionary can put several tokens at one position — the synonyms of [`expand_solr_synonyms`](./tokenizers/expand-solr-synonyms.md), or the n-grams of [`generate_ngrams`](./tokenizers/generate-ngrams.md) that start at the same character — and any one of them matches that position: with the synonyms `car, automobile`, `ts_phrase('red car')` also matches `red automobile`. The optional `gap` arguments control how far apart consecutive segments may sit. The gap counts the tokens *between* the two segments — `0` is immediate adjacency, `2` means exactly two intervening tokens. A `[min, max]` array accepts any gap in that inclusive range, and `[min, NULL]` any gap of at least `min` tokens, however far; `[0, NULL]` matches the second segment anywhere after the first, adjacent included. A `NULL` minimum is an error. Without `slop`, order is always preserved: `ts_phrase('a', 0, 'b')` does not match `b a`. A column value holds at most `2147483647` token positions, so a gap is at most `2147483646` and one phrase spans at most `2147483647` positions from its first token to its last; a wider phrase is an error. An open gap counts as its minimum.
 
@@ -115,6 +116,16 @@ With `maxwidth := 4`, neither row matches:
 <SqlLogicTest id="sql/functions/full_text_search/ts_phrase_max_width_narrow" />
 
 Positions are counted after analysis: a token the dictionary removes takes none, and a segment the dictionary splits into several tokens takes one per token. A width narrower than the phrase's narrowest match is an error (`maxwidth 2 is narrower than the phrase, which spans at least 3 positions`). Every minimal occurrence that fits counts toward the score with the open-gap weight `1 / (1 + extra)`, so a tighter match scores higher; a width equal to the narrowest match leaves every gap at its minimum, and the phrase matches and scores as one with exact gaps. `maxwidth` cannot be combined with `slop`, and a [`##` part](../../../../search/full-text-search.md#phrase-parts) cannot carry it (`## part must not carry maxwidth`).
+
+**Gap budget.** `maxgaps := G` lets at most `G` extra words into a match, wherever they stand: between any two tokens, those of one segment included. Only the total counts. `quick fox over` has two extra words in both rows, `brown` or `red` before `fox` and `jumps` after it, so `maxgaps := 2` finds them:
+
+<SqlLogicTest id="sql/functions/full_text_search/ts_phrase_max_gaps" />
+
+With `maxgaps := 1`, neither row matches:
+
+<SqlLogicTest id="sql/functions/full_text_search/ts_phrase_max_gaps_narrow" />
+
+A gap counts its extra words from its minimum: an exact gap `N` and an open gap `[N, NULL]` take `N` words and up to `G` more, so `ts_phrase('quick', 1, 'fox', maxgaps := 1)` accepts one or two words between `quick` and `fox`. A `[min, max]` range with `min < max` says itself how many words its gap takes, so it cannot be combined with `maxgaps` (`ts_phrase maxgaps can't be combined with a gap range ([min, max])`); `[N, N]` is the exact gap `N`. Words are counted after analysis, as positions are under a width: a removed stop word is no extra word. A match of a phrase whose narrowest match spans `N` positions holds `G` extra words exactly when it spans `N + G` positions, so `maxgaps := G` matches, scores and shows in `EXPLAIN` and `ts_explain` as `maxwidth := N + G` with every gap open: every minimal occurrence within the budget counts toward the score with the weight `1 / (1 + extra)`, and `maxgaps := 0` is the exact phrase. Together with `maxwidth` both bounds hold. `maxgaps` cannot be combined with `slop`, and a [`##` part](../../../../search/full-text-search.md#phrase-parts) cannot carry it (`## part must not carry maxgaps`).
 
 **Slop.** `slop := N` spends a budget of `N` position moves to line the query up with the document, shared across the whole phrase: `ts_phrase('quick fox', slop := 1)` matches `quick brown fox`, because shifting `fox` one position costs one unit. An intervening token costs 1 per token and a transposed adjacent pair costs 2, so `slop := 2` also matches `fox quick`. `slop := 0` is an exact phrase.
 
@@ -678,6 +689,7 @@ Parse a single Lucene-style query string into a `TSQUERY`.
 | `"a N-* b"` | Open phrase gap: `b` at least `N` positions after `a`, at any distance. |
 | `fn:ordered(a b c)` | The words in this order, at any distance. |
 | `fn:maxwidth(W fn:ordered(a b c))` | The words in this order, the whole match within `W` positions. |
+| `fn:maxgaps(G fn:ordered(a b c))` | The words in this order, with at most `G` other words between them. |
 | `(a b)` | Grouping. |
 | `a^N` | Boost `a`'s relevance contribution by factor `N`. |
 
@@ -737,6 +749,12 @@ Inside the quotes, digits, a dash and then digits or a star are always read as a
 `fn:maxwidth(W fn:ordered(...))` is [`ts_phrase`](#ts_phrase)'s `maxwidth := W` over those words: the whole match within `W` positions. A `W` narrower than the words is an error (`maxwidth 2 is narrower than the phrase, which spans at least 3 positions`).
 
 <SqlLogicTest id="sql/functions/full_text_search/to_tsquery_max_width" />
+
+`fn:maxgaps(G fn:ordered(...))` is [`ts_phrase`](#ts_phrase)'s `maxgaps := G` over those words: at most `G` extra words in the whole match, with `G` from `0` to `2147483647`. `fox` to `dog` holds two, `jumps` and `lazy`:
+
+<SqlLogicTest id="sql/functions/full_text_search/to_tsquery_max_gaps" />
+
+The extra words stand between the terms: the tokens of one term stay adjacent, so `fn:maxgaps(1 fn:ordered(quick-brown fox))` matches `quick brown little fox` and not `quick little brown fox`, which `ts_phrase('quick-brown fox', maxgaps := 1)` matches. `fn:maxgaps` and `fn:maxwidth` take a `fn:ordered` source only.
 
 Open gaps have the semantics and scoring described under [`ts_phrase`](#ts_phrase): a repeated word, as in `fn:ordered(a a)`, needs two occurrences, and a closer occurrence scores higher. An open gap cannot be combined with `~N`: `"a 1-* b"~2` is an error (`slop is incompatible with interval gaps (min-max)`); use exact gaps such as `"quick 2-2 fox"~N`, or drop the slop.
 
