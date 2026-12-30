@@ -21,6 +21,7 @@
 #include <absl/cleanup/cleanup.h>
 #include <absl/strings/str_split.h>
 #include <benchmark/benchmark.h>
+#include <fast_float/fast_float.h>
 #include <linux/perf_event.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -256,6 +257,12 @@ std::string Analyze(irs::analysis::Tokenizer& tokenizer,
   return std::string{term.GetData(), term.GetSize()};
 }
 
+uint32_t Number(std::string_view digits) {
+  uint32_t value = 0;
+  fast_float::from_chars(digits.data(), digits.data() + digits.size(), value);
+  return value;
+}
+
 irs::ByPhraseOptions Parse(std::string_view text,
                            irs::analysis::Tokenizer& tokenizer) {
   irs::ByPhraseOptions phrase;
@@ -264,20 +271,16 @@ irs::ByPhraseOptions Parse(std::string_view text,
   uint32_t width = 0;
   std::optional<uint32_t> gaps;
   for (const auto word : absl::StrSplit(text, ' ', absl::SkipEmpty())) {
-    const auto number = [&] {
-      return static_cast<uint32_t>(
-        std::strtoul(std::string{word.substr(1)}.c_str(), nullptr, 10));
-    };
     if (word.starts_with('@')) {
-      width = number();
+      width = Number(word.substr(1));
       continue;
     }
     if (word.starts_with('+')) {
-      gaps = number();
+      gaps = Number(word.substr(1));
       continue;
     }
     if (word.starts_with('~')) {
-      phrase.set_slop(number());
+      phrase.set_slop(Number(word.substr(1)));
       continue;
     }
     if (word == "?") {
@@ -287,12 +290,9 @@ irs::ByPhraseOptions Parse(std::string_view text,
     }
     if (word.starts_with('{')) {
       const auto comma = word.find(',');
-      min += static_cast<uint32_t>(std::strtoul(
-        std::string{word.substr(1, comma - 1)}.c_str(), nullptr, 10));
+      min += Number(word.substr(1, comma - 1));
       const auto upper = word.substr(comma + 1, word.size() - comma - 2);
-      max = upper == "*" ? irs::pos_limits::kOpenGap
-                         : max + static_cast<uint32_t>(std::strtoul(
-                                   std::string{upper}.c_str(), nullptr, 10));
+      max = upper == "*" ? irs::pos_limits::kOpenGap : max + Number(upper);
       continue;
     }
     if (phrase.empty()) {

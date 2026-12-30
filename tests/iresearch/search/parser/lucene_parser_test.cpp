@@ -2642,6 +2642,17 @@ TEST_F(LuceneParserTest, SlopOverAnIntervalGapIsRefused) {
   EXPECT_ANY_THROW(irs::ParseQuery(ctx, "\"alpha 1-3 beta\"^2~2"));
   EXPECT_ANY_THROW(irs::ParseQuery(ctx, "\"a 1-* b\"~2"));
   EXPECT_ANY_THROW(irs::ParseQuery(ctx, "fn:ordered(alpha beta)^2~2"));
+  EXPECT_ANY_THROW(
+    irs::ParseQuery(ctx, "fn:maxgaps(0 fn:ordered(alpha beta))^2~2"));
+  EXPECT_ANY_THROW(
+    irs::ParseQuery(ctx, "fn:maxwidth(2 fn:ordered(alpha beta))^2~2"));
+}
+
+TEST_F(LuceneParserTest, SlopAfterAnOrderedFunctionStillAppliesToAPhrase) {
+  ASSERT_TRUE(
+    irs::ParseQuery(ctx, "fn:maxgaps(0 fn:ordered(alpha beta)) \"gamma delta\"~2"));
+  ASSERT_EQ(2, Optional().filters.size());
+  AssertPhrase(*Optional().filters[1], kFieldId, 0.0f, 2);
 }
 
 TEST_F(LuceneParserTest, SlopOverAnExactGapIsAPhrase) {

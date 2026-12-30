@@ -122,6 +122,35 @@ a
 6
 8
 
+query
+SELECT a FROM mg_pos WHERE b @@ ts_phrase('quick brown fox', maxgaps := 1, slop := 0) ORDER BY a;
+----
+a
+1
+2
+6
+8
+
+# ----------------------------------------------------------------------
+# A single word has no gap to let words into: every row with 'fox'.
+# ----------------------------------------------------------------------
+
+query
+SELECT a FROM mg_pos WHERE b @@ ts_phrase('fox', maxgaps := 3) ORDER BY a;
+----
+a
+1
+2
+3
+4
+5
+6
+8
+10
+11
+12
+13
+
 # ----------------------------------------------------------------------
 # G extra words over a phrase of minimal width N is the width N + G over
 # open gaps: the same rows and the same filter.
@@ -521,9 +550,55 @@ a
 2
 
 # ----------------------------------------------------------------------
+# The values of an array column are contiguous, so extra words count
+# across elements: none in row 1, one in row 2, two in row 3.
+# ----------------------------------------------------------------------
+
+statement ok
+CREATE TABLE mg_lists (a INTEGER PRIMARY KEY, tags VARCHAR[]);
+
+statement ok
+INSERT INTO mg_lists VALUES
+    (1, ['quick brown', 'fox']),
+    (2, ['quick', 'brown little', 'fox']),
+    (3, ['quick x', 'x brown', 'fox']),
+    (4, ['fox', 'quick brown']);
+
+statement ok
+CREATE INDEX mg_lists_pos ON mg_lists USING inverted (a, tags mg_words_pos);
+
+statement ok
+CREATE INDEX mg_lists_txt ON mg_lists USING inverted (a, tags mg_words) INCLUDE (tags);
+
+statement ok
+VACUUM (FLUSH_TABLE) mg_lists;
+
+query
+SELECT a FROM mg_lists_pos WHERE tags @@ ts_phrase('quick brown fox', maxgaps := 1) ORDER BY a;
+----
+a
+1
+2
+
+query
+SELECT a FROM mg_lists_txt WHERE tags @@ ts_phrase('quick brown fox', maxgaps := 1) ORDER BY a;
+----
+a
+1
+2
+
+query
+SELECT a FROM mg_lists_txt WHERE tags @@ ts_phrase('quick brown fox', maxgaps := 0) ORDER BY a;
+----
+a
+1
+
+# ----------------------------------------------------------------------
 # On a shingle column an extra word may split any run, so the phrase
 # matches word by word: with unigrams 'quick brown lazy dog' has 2 extra
-# words in row 1 and none in row 2; without unigrams it can't match.
+# words in row 1 and none in row 2, with positions or the column's text;
+# without unigrams it can't match. With no extra word the phrase is exact,
+# and shingles cover it.
 # ----------------------------------------------------------------------
 
 statement ok
@@ -531,6 +606,9 @@ CREATE TEXT SEARCH DICTIONARY mg_shingles AS generate_shingles(split_text_csv(' 
 
 statement ok
 CREATE TEXT SEARCH DICTIONARY mg_shingles_unigrams AS generate_shingles(split_text_csv(' '), 2, 2, output_unigrams := true) WITH (frequency, position);
+
+statement ok
+CREATE TEXT SEARCH DICTIONARY mg_shingles_unigrams_words AS generate_shingles(split_text_csv(' '), 2, 2, output_unigrams := true) WITH (frequency);
 
 statement ok
 CREATE TABLE mg_runs (a INTEGER PRIMARY KEY, b VARCHAR);
@@ -545,6 +623,9 @@ statement ok
 CREATE INDEX mg_runs_unigrams ON mg_runs USING inverted (a, b mg_shingles_unigrams);
 
 statement ok
+CREATE INDEX mg_runs_unigrams_txt ON mg_runs USING inverted (a, b mg_shingles_unigrams_words) INCLUDE (b);
+
+statement ok
 VACUUM (FLUSH_TABLE) mg_runs;
 
 query
@@ -555,7 +636,20 @@ a
 2
 
 query
+SELECT a FROM mg_runs_unigrams_txt WHERE b @@ ts_phrase('quick brown lazy dog', maxgaps := 2) ORDER BY a;
+----
+a
+1
+2
+
+query
 SELECT a FROM mg_runs_unigrams WHERE b @@ ts_phrase('quick brown lazy dog', maxgaps := 1) ORDER BY a;
+----
+a
+2
+
+query
+SELECT a FROM mg_runs_pos WHERE b @@ ts_phrase('quick brown lazy dog', maxgaps := 0) ORDER BY a;
 ----
 a
 2
@@ -590,6 +684,13 @@ SELECT a FROM mg_pos WHERE b @@ ts_phrase('quick brown', maxgaps := 1)::slop(1);
 ----
 db error: ERROR: ts_phrase maxgaps can't be combined with slop
 HINT: Use either `maxgaps := G` or slop, not both.
+
+
+query error
+SELECT a FROM mg_pos WHERE b @@ to_tsquery('fn:maxgaps(0 fn:ordered(quick brown fox))^1~2');
+----
+db error: ERROR: slop is incompatible with interval gaps (min-max)
+HINT: Use exact gaps ("quick 2-2 fox") with ~N, or drop the slop.
 
 
 query error
