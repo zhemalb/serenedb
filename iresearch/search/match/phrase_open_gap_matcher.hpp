@@ -123,6 +123,7 @@ IRS_FORCE_INLINE MatchResult Match(Cursors& cur,
     }
     least_span += gap_of(i).offs_min;
   }
+  const uint64_t slack = uint64_t{max_span} - least_span;
 
   MatchResult res;
   auto counted = pos_limits::invalid();
@@ -170,7 +171,8 @@ IRS_FORCE_INLINE MatchResult Match(Cursors& cur,
         if constexpr (HasBoost) {
           slot.strongest.Add(chain);
         }
-        seek = !HasBoost && pos_limits::IsOpenGap(gap_of(i + 1).offs_max);
+        const auto& next = gap_of(i + 1);
+        seek = !HasBoost && next.offs_max - next.offs_min >= slack;
       }
     }
     slot.next = seek ? SeekTo(cur, i, reach) : cur.Advance(i);
