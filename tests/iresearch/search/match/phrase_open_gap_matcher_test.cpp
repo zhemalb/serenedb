@@ -79,6 +79,7 @@ irs::detail::MatchResult MatchOf(const Slots& slots, const Gaps& gaps,
   irs::detail::slop::MatchScratch scratch;
   irs::detail::slop::SpanCursors cursors{slots, scratch};
   std::vector<ord::Slot<false>> chains(slots.size());
+  ord::PlanSeeks(std::span{chains}, GapOf(gaps), ord::SpanOf(max_width));
   return ord::Match<false, false>(cursors, std::span{chains}, GapOf(gaps),
                                   ord::SpanOf(max_width), early_exit,
                                   [&](const ord::Chain& chain) {

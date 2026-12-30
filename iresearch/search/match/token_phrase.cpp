@@ -90,6 +90,13 @@ void PhraseCheck::EarliestMatch::Reset(const CompiledPhrase& phrase,
   _anchor_pos = 0;
 }
 
+PhraseCheck::PositionsMatch::PositionsMatch(const CompiledPhrase& phrase)
+  : _chains(phrase.slots.size()) {
+  detail::open_gap::PlanSeeks(
+    std::span{_chains},
+    [&](size_t i) -> const auto& { return phrase.slots[i]; }, phrase.max_span);
+}
+
 void PhraseCheck::PositionsMatch::Reset(const CompiledPhrase& phrase,
                                         uint32_t anchors) {
   _slots.resize(phrase.slots.size());
@@ -107,6 +114,7 @@ PhraseCheck::PhraseCheck(const CompiledPhrase& phrase,
                          bool count)
   : _tokenizer{tokenizer()},
     _anchor{_analyzer.Batch()},
+    _positions{phrase},
     _state{.phrase = &phrase, .count = count},
     _dense{!_tokenizer->Traits().explicit_pos},
     _ordered{phrase.open &&
@@ -464,7 +472,6 @@ detail::MatchResult PhraseCheck::PositionsMatch::MatchOpen(
   const CompiledPhrase& phrase, std::span<const size_t> first,
   bool early_exit) {
   detail::slop::SpanCursors cursors{_slots, _scratch, first};
-  _chains.resize(phrase.slots.size());
   return detail::open_gap::Match<false, false>(
     cursors, std::span{_chains},
     [&](size_t i) -> const auto& { return phrase.slots[i]; }, phrase.max_span,
